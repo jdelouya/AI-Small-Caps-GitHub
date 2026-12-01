@@ -17,7 +17,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy"]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+    "pandas-stubs>=3.1.0.261029",
+]
 
 [tool.ruff]
 line-length = 100
