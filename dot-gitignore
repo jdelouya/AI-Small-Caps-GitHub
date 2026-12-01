@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.local
+.env.production
+data/raw/
+data/cache/
+*.parquet
+logs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+CLAUDE.local.md

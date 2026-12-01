@@ -1,0 +1,31 @@
+# Copier vers .env (jamais commité). DEMO uniquement en développement.
+TRADING_MODE=paper              # paper (démo Libertex) | live  (live exige une confirmation explicite)
+
+# --- MetaTrader 5 / Libertex (compte DÉMO) ---
+MT5_LOGIN=
+MT5_PASSWORD=
+MT5_SERVER=
+MT5_TERMINAL_PATH=              # chemin de terminal64.exe si nécessaire (Windows)
+
+# --- Données (à renseigner après choix du fournisseur) ---
+DATA_PROVIDER=
+DATA_PROVIDER_API_KEY=
+
+# --- Alertes mail ---
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASSWORD=
+ALERT_EMAIL_TO=
+
+# --- Limites de risque (décisions de John ; la mise est en euros) ---
+DAILY_STAKE_EUR=10              # mise journalière en réel, seulement si résultats concluants
+MAX_DAILY_LOSS_EUR=5            # perte journalière max -> arrêt du trading
+MAX_PERIOD_LOSS_EUR=20          # limite de perte à 20 EUR (période semaine/mois à confirmer)
+MAX_CONSECUTIVE_LOSSES=3        # pause après 3 pertes de suite
+MAX_TRADES_PER_DAY=5
+MAX_ORDERS_PER_MINUTE=3
+MAX_POSITION_EUR=4              # proposition : 40 % de la mise ; à revoir selon le trade minimum du courtier
+BROKER_MIN_TRADE_EUR=           # À VÉRIFIER chez Libertex (un comparateur cite 20 EUR)
+LEVERAGE=1                      # pas de levier au départ
+FLAT_BEFORE_CLOSE_MINUTES=15    # tout fermer avant la clôture (pas de positions de nuit)
