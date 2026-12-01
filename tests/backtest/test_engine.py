@@ -76,7 +76,10 @@ def test_cost_model_prices() -> None:
 def test_config_defaults_follow_project_limits() -> None:
     assert CONFIG.max_trades_per_day == 5
     assert CONFIG.flat_before_close_minutes == 15
-    assert CONFIG.order_ttl_bars == 1
+    assert CONFIG.order_ttl_minutes == 1
+    assert CONFIG.max_volume_participation == 0.05
+    assert CONFIG.max_daily_loss is None
+    assert CONFIG.max_consecutive_losses is None
     with pytest.raises(ValidationError):
         BacktestConfig(notional_per_trade=0.0)
 
@@ -149,7 +152,7 @@ def test_order_expires_after_ttl(minute_bars: MinuteBarsFactory) -> None:
     bars = minute_bars(rows)
     # signal at bar 0: bars 1 and 2 do not reach 10.0 -> expired before bar 3
     assert run(bars, signals(bars, [(0, 10.0, 9.0, None)])).empty
-    cfg = BacktestConfig(notional_per_trade=100.0, order_ttl_bars=3)
+    cfg = BacktestConfig(notional_per_trade=100.0, order_ttl_minutes=3)
     trades = run(bars, signals(bars, [(0, 10.0, 9.0, None)]), config=cfg)
     assert trades.iloc[0]["entry_ts_utc"] == bars.loc[3, "ts_utc"]
 
@@ -281,7 +284,7 @@ def test_pnl_without_costs(minute_bars: MinuteBarsFactory) -> None:
 def test_pnl_with_costs_identity(minute_bars: MinuteBarsFactory) -> None:
     bars = _winning_bars(minute_bars)
     costs = CostModel(spread_bps=20.0, slippage_bps=5.0, commission_per_order=0.5)
-    t = run(bars, signals(bars, [(0, 10.0, 9.0, 11.0)]), costs=costs).iloc[0]
+    t = run(bars, signals(bars, [(0, 10.1, 9.0, 11.0)]), costs=costs).iloc[0]
     assert t["entry_price"] == pytest.approx(10.0 * 1.0015)
     assert t["exit_price"] == pytest.approx(11.0 * 0.9985)
     assert t["net_pnl"] == pytest.approx(t["gross_pnl"] - t["costs"])
@@ -290,7 +293,7 @@ def test_pnl_with_costs_identity(minute_bars: MinuteBarsFactory) -> None:
 
 def test_doubling_costs_reduces_net(minute_bars: MinuteBarsFactory) -> None:
     bars = _winning_bars(minute_bars)
-    sig = signals(bars, [(0, 10.0, 9.0, 11.0)])
+    sig = signals(bars, [(0, 10.1, 9.0, 11.0)])
     base = CostModel(spread_bps=20.0, slippage_bps=5.0, commission_per_order=0.1)
     net1 = run(bars, sig, costs=base)["net_pnl"].sum()
     net2 = run(bars, sig, costs=base.scaled(2.0))["net_pnl"].sum()
@@ -304,3 +307,88 @@ def test_inputs_not_mutated(minute_bars: MinuteBarsFactory) -> None:
     run(bars, sig)
     pd.testing.assert_frame_equal(bars, b0)
     pd.testing.assert_frame_equal(sig, s0)
+
+
+# --- review fixes: fill realism, TTL in minutes, volume, risk limits, logging -----------
+
+
+def test_touching_limit_is_not_a_fill(minute_bars: MinuteBarsFactory) -> None:
+    rows: list[OHLC] = [*flat_rows(1), (10.05, 10.1, 10.0, 10.05), *flat_rows(3, 10.05)]
+    bars = minute_bars(rows)
+    assert run(bars, signals(bars, [(0, 10.0, 9.0, None)])).empty  # low == limit
+
+
+def test_limit_order_never_pays_above_limit(minute_bars: MinuteBarsFactory) -> None:
+    rows: list[OHLC] = [*flat_rows(1), (10.0, 10.0, 9.5, 9.6), *flat_rows(3, 9.6)]
+    bars = minute_bars(rows)
+    costs = CostModel(spread_bps=100.0, slippage_bps=50.0, commission_per_order=0.0)
+    t = run(bars, signals(bars, [(0, 10.0, 9.0, None)]), costs=costs).iloc[0]
+    assert t["entry_price"] == pytest.approx(10.0)  # capped at the limit
+
+
+def test_limit_not_filled_when_ask_stays_above(minute_bars: MinuteBarsFactory) -> None:
+    rows: list[OHLC] = [*flat_rows(1), (10.0, 10.0, 9.98, 9.99), *flat_rows(3, 9.99)]
+    bars = minute_bars(rows)
+    costs = CostModel(spread_bps=100.0, slippage_bps=0.0, commission_per_order=0.0)
+    # effective ask at the low = 9.98 * 1.005 = 10.03 > limit 10.0
+    assert run(bars, signals(bars, [(0, 10.0, 9.0, None)]), costs=costs).empty
+
+
+def test_ttl_counts_minutes_not_bars(minute_bars: MinuteBarsFactory) -> None:
+    first = minute_bars(flat_rows(1, 10.5))
+    later = minute_bars(flat_rows(5, 9.9), start="2024-01-02 14:35")  # 4 minutes missing
+    bars = pd.concat([first, later], ignore_index=True)
+    assert run(bars, signals(bars, [(0, 10.0, 9.0, None)])).empty
+    cfg = BacktestConfig(notional_per_trade=100.0, order_ttl_minutes=5)
+    assert len(run(bars, signals(bars, [(0, 10.0, 9.0, None)]), config=cfg)) == 1
+
+
+def test_zero_volume_bar_does_not_fill(minute_bars: MinuteBarsFactory) -> None:
+    bars = minute_bars(flat_rows(5))
+    bars.loc[1, "volume"] = 0.0
+    assert run(bars, signals(bars, [(0, 10.0, 9.0, None)])).empty
+
+
+def test_size_capped_by_volume_participation(minute_bars: MinuteBarsFactory) -> None:
+    bars = minute_bars(flat_rows(5), volume=100.0)  # 5 % of 100 = 5 shares < 10 wanted
+    assert run(bars, signals(bars, [(0, 10.0, 9.0, None)])).empty
+    cfg = BacktestConfig(notional_per_trade=100.0, max_volume_participation=0.1)
+    assert len(run(bars, signals(bars, [(0, 10.0, 9.0, None)]), config=cfg)) == 1
+
+
+def _losing_day(minute_bars: MinuteBarsFactory) -> pd.DataFrame:
+    """Each pair of bars: fill at 10 then stop at 9 (loss of 10 on 100 notional)."""
+    rows: list[OHLC] = []
+    for _ in range(4):
+        rows += [(10.0, 10.0, 9.9, 9.95), (9.95, 9.95, 8.5, 9.0), (10.0, 10.01, 9.99, 10.0)]
+    return minute_bars(rows)
+
+
+def _losing_signals(bars: pd.DataFrame) -> pd.DataFrame:
+    # signal on bar 3k-1 -> fill on bar 3k (low 9.9 < 10), stopped on bar 3k+1 (low 8.5 < 9)
+    return signals(bars, [(i, 10.0, 9.0, None) for i in (2, 5, 8)])
+
+
+def test_daily_loss_limit_stops_new_entries(minute_bars: MinuteBarsFactory) -> None:
+    bars = _losing_day(minute_bars)
+    assert len(run(bars, _losing_signals(bars))) == 3
+    cfg = BacktestConfig(notional_per_trade=100.0, max_daily_loss=15.0)
+    trades = run(bars, _losing_signals(bars), config=cfg)
+    assert len(trades) == 2  # -10, -20 <= -15 -> stop for the day
+
+
+def test_consecutive_losses_pause(minute_bars: MinuteBarsFactory) -> None:
+    bars = _losing_day(minute_bars)
+    cfg = BacktestConfig(notional_per_trade=100.0, max_consecutive_losses=1)
+    assert len(run(bars, _losing_signals(bars), config=cfg)) == 1
+
+
+def test_skipped_signal_is_logged(
+    minute_bars: MinuteBarsFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    bars = minute_bars(flat_rows(20))
+    caplog.set_level("INFO", logger="trading.backtest.engine")
+    run(bars, signals(bars, [(0, 10.0, 9.0, None), (5, 10.0, 9.0, None)]))
+    assert any(
+        "signal skipped" in r.getMessage() and "position" in r.getMessage() for r in caplog.records
+    )

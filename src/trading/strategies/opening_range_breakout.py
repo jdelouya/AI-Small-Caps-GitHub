@@ -14,6 +14,7 @@ from __future__ import annotations
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
+from trading.data.quality import DataQualityError, check_bars
 from trading.data.schema import Timeframe, validate_schema
 from trading.data.session import (
     SESSION_CLOSE_MIN,
@@ -48,6 +49,9 @@ class OpeningRangeBreakout:
         validate_schema(bars)
         if (bars["timeframe"] != Timeframe.MINUTE).any():
             raise ValueError("opening range breakout needs minute bars")
+        report = check_bars(bars)
+        if not report.ok:  # fail-closed: no signal from broken data
+            raise DataQualityError(report)
 
         b = bars.loc[in_regular_session(bars["ts_utc"])].copy()
         b["minute_of_session"] = minutes_since_midnight_ny(b["ts_utc"]) - SESSION_OPEN_MIN

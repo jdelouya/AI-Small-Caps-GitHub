@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 class CostModel(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    spread_bps: float = Field(ge=0, description="full bid/ask spread, basis points of price")
+    spread_bps: float = Field(
+        ge=0, lt=10_000, description="full bid/ask spread, basis points of price"
+    )
     slippage_bps: float = Field(ge=0, description="extra adverse move per fill, basis points")
     commission_per_order: float = Field(ge=0, description="fixed fee per order, quote currency")
 
@@ -27,6 +29,14 @@ class CostModel(BaseModel):
     def sell_price(self, raw_price: float) -> float:
         """Effective price received when selling at ``raw_price``."""
         return raw_price * (1.0 - self._adverse_fraction())
+
+    def raw_price_for_buy(self, effective_price: float) -> float:
+        """Inverse of ``buy_price``: the bar price at which buying costs ``effective_price``."""
+        return effective_price / (1.0 + self._adverse_fraction())
+
+    def raw_price_for_sell(self, effective_price: float) -> float:
+        """Inverse of ``sell_price``."""
+        return effective_price / (1.0 - self._adverse_fraction())
 
     def scaled(self, factor: float) -> CostModel:
         """All costs multiplied by ``factor`` (sensitivity tests: does it survive x2?)."""

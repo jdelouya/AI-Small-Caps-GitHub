@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -77,7 +78,7 @@ def test_cost_sensitivity(minute_bars: MinuteBarsFactory) -> None:
         {
             "symbol": ["ABCD"],
             "ts_utc": [bars.loc[0, "ts_utc"]],
-            "limit_price": [10.0],
+            "limit_price": [10.1],
             "stop_price": [9.0],
             "take_profit": [11.0],
         }
@@ -95,14 +96,16 @@ def test_split_at_is_disjoint_and_ordered(minute_bars: MinuteBarsFactory) -> Non
     day1 = minute_bars(flat_rows(5))
     day2 = minute_bars(flat_rows(5), start="2024-01-03 14:30")
     bars = pd.concat([day2, day1], ignore_index=True)
-    cut = pd.Timestamp("2024-01-03", tz="UTC").to_pydatetime()
-    ins, oos = split_at(bars, cut)
+    ins, oos = split_at(bars, date(2024, 1, 3))
     assert len(ins) == 5 and len(oos) == 5
     assert ins["ts_utc"].max() < oos["ts_utc"].min()
 
 
-def test_split_at_requires_aware_datetime(minute_bars: MinuteBarsFactory) -> None:
-    from datetime import datetime
-
-    with pytest.raises(ValueError, match="timezone"):
-        split_at(minute_bars(flat_rows(2)), datetime(2024, 1, 3))
+def test_split_at_never_cuts_a_session(minute_bars: MinuteBarsFactory) -> None:
+    # 15:59 NY on Jan 2 is 20:59 UTC; a UTC-midnight cut would not matter here, but a
+    # session that crosses UTC midnight (not the case for US equities) must stay whole.
+    bars = minute_bars(flat_rows(390))
+    ins, oos = split_at(bars, date(2024, 1, 2))
+    assert ins.empty and len(oos) == 390
+    ins, oos = split_at(bars, date(2024, 1, 3))
+    assert len(ins) == 390 and oos.empty

@@ -90,6 +90,15 @@ def test_one_signal_per_symbol_per_day(minute_bars: MinuteBarsFactory) -> None:
     assert sorted(sig["symbol"]) == ["ABCD", "ABCD", "WXYZ"]
 
 
+def test_bars_with_quality_errors_refused(minute_bars: MinuteBarsFactory) -> None:
+    from trading.data.quality import DataQualityError
+
+    bars = minute_bars(_day_rows())
+    bars.loc[2, "low"] = -1.0
+    with pytest.raises(DataQualityError):
+        STRAT.generate_signals(bars)
+
+
 def test_empty_bars_give_empty_signals(minute_bars: MinuteBarsFactory) -> None:
     sig = STRAT.generate_signals(minute_bars([]))
     assert sig.empty
