@@ -1,0 +1,36 @@
+[project]
+name = "trading-bot"
+version = "0.1.0"
+description = "US small-caps research, backtest and (later) automated execution via MetaTrader 5"
+requires-python = ">=3.11"
+dependencies = [
+  "pandas",
+  "numpy",
+  "pydantic>=2",
+  "python-dotenv",
+  "pyarrow",
+  "httpx",
+  "fastapi",
+  "uvicorn",
+  # Le paquet MetaTrader5 est destiné à Windows : le marqueur évite l'échec de `uv sync` sous macOS/Linux.
+  "MetaTrader5; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mypy"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
