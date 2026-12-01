@@ -14,7 +14,6 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Final, cast
 
 import numpy as np
 import pandas as pd
@@ -27,12 +26,9 @@ from trading.data.schema import (
     Timeframe,
     normalize_bars,
 )
+from trading.data.session import NY_TZ, in_regular_session
 
 logger = logging.getLogger(__name__)
-
-NY_TZ: Final = "America/New_York"
-SESSION_OPEN_MIN: Final = 9 * 60 + 30  # 09:30 local, inclusive (bar start)
-SESSION_CLOSE_MIN: Final = 16 * 60  # 16:00 local, exclusive (last bar starts 15:59)
 
 
 class Severity(StrEnum):
@@ -204,21 +200,12 @@ def _timestamp_checks(bars: pd.DataFrame) -> list[Issue]:
 
     issues += _issues_for(
         bars,
-        minute & ~_in_regular_session(ts),
+        minute & ~in_regular_session(ts),
         "outside_session",
         Severity.WARNING,
         "minute bar outside 09:30-16:00 America/New_York, Mon-Fri (holidays not modelled)",
     )
     return issues
-
-
-def _in_regular_session(ts_utc: pd.Series) -> pd.Series:
-    local = ts_utc.dt.tz_convert(NY_TZ)
-    minutes = local.dt.hour * 60 + local.dt.minute
-    in_session = (
-        (local.dt.day_of_week < 5) & (minutes >= SESSION_OPEN_MIN) & (minutes < SESSION_CLOSE_MIN)
-    )
-    return cast("pd.Series[bool]", in_session)
 
 
 # --- sequence-level (per symbol and timeframe) --------------------------------------
@@ -274,7 +261,7 @@ def _daily_gaps(symbol: str, ordered: pd.DataFrame) -> list[Issue]:
 
 def _minute_gaps(symbol: str, ordered: pd.DataFrame) -> list[Issue]:
     ts = ordered["ts_utc"]
-    ts = ts[_in_regular_session(ts)]
+    ts = ts[in_regular_session(ts)]
     if len(ts) < 2:
         return []
     session_date = ts.dt.tz_convert(NY_TZ).dt.date
